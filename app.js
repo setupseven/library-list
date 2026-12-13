@@ -32,6 +32,8 @@ const claimerName = $('claimerName');
 const dialogError = $('dialogError');
 const confirmClaim = $('confirmClaim');
 const cancelClaim = $('cancelClaim');
+const claimAnon = $('claimAnon');
+const claimHint = $('claimHint');
 
 // ---------- data ----------
 
@@ -108,20 +110,86 @@ function render() {
   summary.textContent = allBooks.length ? `${available} of ${allBooks.length} books still available` : '';
   renderMyClaims();
 
-  const filtered = allBooks.filter(b => {
+  const matches = (b) => {
     if (g !== 'ALL' && b.genre !== g) return false;
     if (s === 'Mine') { if (!myClaimFor(b)) return false; }
     else if (s !== 'ALL' && b.status !== s) return false;
     if (!q) return true;
     return `${b.title} ${b.author} ${b.series}`.toLowerCase().includes(q);
-  });
+  };
 
-  if (!filtered.length) {
+  // Series are decided from the whole list, so a group keeps its heading even
+  // when a filter hides some of its books.
+  const groups = buildSeriesGroups(allBooks);
+  const grouped = new Set(groups.flatMap(gr => gr.books));
+
+  const groupHtml = groups.map(gr => {
+    const shown = gr.books.filter(matches);
+    if (!shown.length) return '';
+    const avail = gr.books.filter(b => b.status === 'Available').length;
+    return `
+      <section class="series-group">
+        <div class="series-head">
+          <h3>${escapeHtml(gr.label)}</h3>
+          <span>${gr.books.length} books · ${avail} available</span>
+        </div>
+        <div class="grid">${shown.map(cardHtml).join('')}</div>
+      </section>`;
+  }).join('');
+
+  const singles = allBooks.filter(b => !grouped.has(b) && matches(b));
+
+  if (!groupHtml && !singles.length) {
     grid.innerHTML = allBooks.length ? '<p class="empty">No books match your filters.</p>' : '';
     return;
   }
 
-  grid.innerHTML = filtered.map(b => {
+  grid.innerHTML =
+    (groupHtml ? `<h2 class="section-title">Series</h2>${groupHtml}` : '') +
+    (singles.length
+      ? `${groupHtml ? '<h2 class="section-title">More Books</h2>' : ''}<div class="grid">${singles.map(cardHtml).join('')}</div>`
+      : '');
+}
+
+// ---------- series grouping ----------
+// Books group together when their "Series & Book #" values share a base name:
+//   "Warhammer 40,000: Blood Angels"           -> Warhammer 40,000
+//   "Commonwealth: The Void Trilogy (Book 1)"  -> Commonwealth  (same group as "The Commonwealth Saga")
+//   "Imperial Radch Universe (Standalone)"     -> Imperial Radch
+// Only names shared by 2+ books become a group. "Standalone" never groups.
+
+const SERIES_SUFFIX = /\s+(universe|saga|series|trilogy|duology|quartet|quintet|cycle|sequence|chronicles)$/;
+
+function seriesInfo(b) {
+  const raw = String(b.series || '').trim();
+  if (!raw || /^standalone\b/i.test(raw)) return null;
+  const num = raw.match(/\((?:book|vol\.?|volume|#)\s*(\d+(?:\.\d+)?)/i);
+  const label = raw.replace(/\s*\([^)]*\)\s*$/, '').split(':')[0].trim();
+  if (!label) return null;
+  const key = label.toLowerCase().replace(/^the\s+/, '').replace(SERIES_SUFFIX, '').trim();
+  return { key, label, num: num ? parseFloat(num[1]) : Infinity };
+}
+
+function buildSeriesGroups(books) {
+  const map = new Map();
+  for (const b of books) {
+    const info = seriesInfo(b);
+    if (!info) continue;
+    if (!map.has(info.key)) map.set(info.key, { labels: [], items: [] });
+    const gr = map.get(info.key);
+    gr.labels.push(info.label);
+    gr.items.push({ b, num: info.num });
+  }
+  return [...map.values()]
+    .filter(gr => gr.items.length >= 2)
+    .map(gr => ({
+      label: gr.labels.reduce((a, c) => (c.length < a.length ? c : a)), // shortest name reads best
+      books: gr.items.sort((x, y) => x.num - y.num || x.b.row - y.b.row).map(i => i.b),
+    }))
+    .sort((x, y) => x.label.localeCompare(y.label));
+}
+
+function cardHtml(b) {
     const isAvailable = b.status === 'Available';
     const mine = myClaimFor(b);
     let badge, action;
@@ -132,7 +200,7 @@ function render() {
       badge = '<span class="badge mine">Claimed by you</span>';
       action = `<button class="btn-release" data-token="${escapeHtml(mine.token)}">Release my claim</button>`;
     } else {
-      badge = '<span class="badge claimed">Claimed</span>';
+      badge = `<span class="badge claimed">Claimed by ${escapeHtml(b.claimedBy || 'Anonymous')}</span>`;
       action = '<button class="btn-disabled" disabled>Already Claimed</button>';
     }
     return `
@@ -153,7 +221,6 @@ function render() {
           ${action}
         </div>
       </article>`;
-  }).join('');
 }
 
 function fallbackCoverHtml(b) {
@@ -270,11 +337,22 @@ function openClaimDialog(row) {
   $('claimBookLabel').textContent =
     `"${selectedBook.title}"${selectedBook.author ? ' by ' + selectedBook.author : ''}`;
   claimerName.value = loadJson(STORE.name, '');
+  claimAnon.checked = false; // public is the default
+  updateClaimHint();
   dialogError.textContent = '';
   setSubmitting(false);
   claimDialog.showModal();
   claimerName.focus();
 }
+
+function updateClaimHint() {
+  const name = claimerName.value.trim() || 'your name';
+  claimHint.textContent = claimAnon.checked
+    ? 'Other visitors will see "Claimed by Anonymous". David still sees your name.'
+    : `Other visitors will see "Claimed by ${name}".`;
+}
+claimAnon.addEventListener('change', updateClaimHint);
+claimerName.addEventListener('input', updateClaimHint);
 
 cancelClaim.addEventListener('click', () => { if (!submitting) claimDialog.close(); });
 claimDialog.addEventListener('cancel', (e) => { if (submitting) e.preventDefault(); });
@@ -286,9 +364,10 @@ claimForm.addEventListener('submit', async (e) => {
   if (!name) { dialogError.textContent = 'Please enter your name.'; return; }
 
   const book = selectedBook;
+  const anonymous = claimAnon.checked;
   setSubmitting(true);
   dialogError.textContent = '';
-  const result = await postJson({ action: 'claim', row: book.row, title: book.title, name });
+  const result = await postJson({ action: 'claim', row: book.row, title: book.title, name, anonymous });
   setSubmitting(false);
 
   if (result.ok) {
@@ -299,6 +378,7 @@ claimForm.addEventListener('submit', async (e) => {
       saveJson(STORE.claims, myClaims);
     }
     book.status = 'Claimed';
+    book.claimedBy = anonymous ? '' : name;
     render();
     setStatus(`Thanks, ${name}! "${book.title}" is now marked as claimed.`, 'success');
     loadBooks();
@@ -337,6 +417,7 @@ function setSubmitting(on) {
   confirmClaim.disabled = on;
   cancelClaim.disabled = on;
   claimerName.disabled = on;
+  claimAnon.disabled = on;
   confirmClaim.textContent = on ? 'Claiming...' : 'Confirm Claim';
 }
 

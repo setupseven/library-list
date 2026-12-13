@@ -156,14 +156,35 @@
     .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
     .modal-actions .btn-claim { width: auto; }
     label { display: block; font-size: 0.9rem; margin-bottom: 0.35rem; }
+    label.check { display: flex; align-items: center; gap: 0.5rem; margin: 0.85rem 0 0; cursor: pointer; }
+    label.check input { width: 1.05rem; height: 1.05rem; margin: 0; accent-color: var(--accent); }
+
+    .section-title {
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      margin: 1.75rem 0 0.75rem;
+    }
+    .section-title:first-child { margin-top: 0; }
+    .series-group {
+      background: #efebe2;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.9rem;
+      margin-bottom: 1.1rem;
+    }
+    .series-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.75rem; margin: 0 0.15rem 0.75rem; }
+    .series-head h3 { margin: 0; font-size: 1.15rem; }
+    .series-head span { color: var(--muted); font-size: 0.85rem; }
   </style>
 </head>
 <body>
   <header>
     <h1>David's Library Shopping List</h1>
     <p class="subtitle">
-      Hardcover preferred (softcover if unavailable). Claim a book with your name so nobody buys a duplicate.
-      Names are only visible to David.
+      Hardcover preferred (softcover if unavailable). Claim a book so nobody buys a duplicate.
+      You can show your name on the list or claim anonymously.
     </p>
     <p class="summary" id="summary"></p>
     <div class="controls">
@@ -181,7 +202,7 @@
   <main>
     <section id="myClaims" class="my-claims" hidden></section>
     <div id="statusMsg" role="status" data-kind="info">Loading books...</div>
-    <div id="grid" class="grid"></div>
+    <div id="grid"></div>
   </main>
 
   <dialog id="claimDialog">
@@ -190,7 +211,11 @@
       <p id="claimBookLabel" class="dialog-label"></p>
       <label for="claimerName">Your Name</label>
       <input id="claimerName" type="text" required maxlength="80" autocomplete="name" placeholder="e.g., Alex" />
-      <p class="dialog-hint">Only David sees your name. You can release the claim later from this device.</p>
+      <label class="check">
+        <input id="claimAnon" type="checkbox" />
+        Claim anonymously
+      </label>
+      <p class="dialog-hint" id="claimHint"></p>
       <p class="dialog-error" id="dialogError" role="alert"></p>
       <div class="modal-actions">
         <button type="button" class="btn-secondary" id="cancelClaim">Cancel</button>
