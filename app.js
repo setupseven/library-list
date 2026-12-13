@@ -122,10 +122,12 @@ function render() {
 
   // Groups are decided from the whole list, so a group keeps its heading even
   // when a filter hides some of its books.
+  //   series-author: series groups first, then authors for the books left over
+  //   series / author: only that kind of group
   const mode = groupBy.value;
-  const seriesGroups = mode === 'none' ? [] : buildSeriesGroups(allBooks);
+  const seriesGroups = mode === 'series' || mode === 'series-author' ? buildSeriesGroups(allBooks) : [];
   const inSeries = new Set(seriesGroups.flatMap(gr => gr.books));
-  const authorGroups = mode === 'series-author'
+  const authorGroups = mode === 'author' || mode === 'series-author'
     ? buildAuthorGroups(allBooks.filter(b => !inSeries.has(b)))
     : [];
   const grouped = new Set([...inSeries, ...authorGroups.flatMap(gr => gr.books)]);
@@ -163,7 +165,8 @@ function groupBlockHtml(gr, matches, kind, extraClass) {
 }
 
 // ---------- author grouping ----------
-// For books not already in a series group: authors with 2+ such books get a group.
+// Authors with 2+ books get a group. In "Series & Author" mode this only sees the
+// books not already in a series group; in "By Author" mode it sees every book.
 
 function buildAuthorGroups(books) {
   const map = new Map();
@@ -176,6 +179,7 @@ function buildAuthorGroups(books) {
   }
   return [...map.values()]
     .filter(gr => gr.books.length >= 2)
+    .map(gr => ({ label: gr.label, books: gr.books.sort(compareSeriesOrder) }))
     .sort((x, y) => y.books.length - x.books.length || x.label.localeCompare(y.label));
 }
 
@@ -192,10 +196,18 @@ function seriesInfo(b) {
   const raw = String(b.series || '').trim();
   if (!raw || /^standalone\b/i.test(raw)) return null;
   const num = raw.match(/\((?:book|vol\.?|volume|#)\s*(\d+(?:\.\d+)?)/i);
-  const label = raw.replace(/\s*\([^)]*\)\s*$/, '').split(':')[0].trim();
+  const base = raw.replace(/\s*\([^)]*\)\s*$/, '').trim(); // e.g. "Polity Universe: Agent Cormac"
+  const label = base.split(':')[0].trim();
   if (!label) return null;
   const key = label.toLowerCase().replace(/^the\s+/, '').replace(SERIES_SUFFIX, '').trim();
-  return { key, label, num: num ? parseFloat(num[1]) : Infinity };
+  return { key, label, sub: base.toLowerCase(), num: num ? parseFloat(num[1]) : Infinity };
+}
+
+/** Reading order inside a group: sub-series together, then book number, then sheet order. */
+function compareSeriesOrder(a, b) {
+  const x = seriesInfo(a), y = seriesInfo(b);
+  const xs = x ? x.sub : '￿', ys = y ? y.sub : '￿'; // books with no series go last
+  return xs.localeCompare(ys) || (x ? x.num : Infinity) - (y ? y.num : Infinity) || a.row - b.row;
 }
 
 function buildSeriesGroups(books) {
@@ -206,13 +218,13 @@ function buildSeriesGroups(books) {
     if (!map.has(info.key)) map.set(info.key, { labels: [], items: [] });
     const gr = map.get(info.key);
     gr.labels.push(info.label);
-    gr.items.push({ b, num: info.num });
+    gr.items.push(b);
   }
   return [...map.values()]
     .filter(gr => gr.items.length >= 2)
     .map(gr => ({
       label: gr.labels.reduce((a, c) => (c.length < a.length ? c : a)), // shortest name reads best
-      books: gr.items.sort((x, y) => x.num - y.num || x.b.row - y.b.row).map(i => i.b),
+      books: gr.items.sort(compareSeriesOrder),
     }))
     .sort((x, y) => x.label.localeCompare(y.label));
 }
@@ -483,7 +495,7 @@ searchInput.addEventListener('input', render);
 genreFilter.addEventListener('change', render);
 statusFilter.addEventListener('change', render);
 groupBy.value = loadJson(STORE.groupBy, 'series-author');
-if (!groupBy.value) groupBy.value = 'series-author';
+if (!groupBy.value) groupBy.value = 'series-author'; // saved value no longer an option
 groupBy.addEventListener('change', () => { saveJson(STORE.groupBy, groupBy.value); render(); });
 
 // Show the last-seen list instantly (Apps Script can take a couple of seconds), then refresh.

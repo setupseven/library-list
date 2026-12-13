@@ -198,8 +198,9 @@
         <option value="Mine">Claimed by Me</option>
       </select>
       <select id="groupBy" aria-label="Grouping">
-        <option value="series-author">Group: Series &amp; Author</option>
-        <option value="series">Group: Series only</option>
+        <option value="author">Group: By Author</option>
+        <option value="series">Group: By Series</option>
+        <option value="series-author" selected>Group: Series &amp; Author</option>
         <option value="none">No grouping</option>
       </select>
     </div>
@@ -231,6 +232,6 @@
   </dialog>
 
   <!-- Bump ?v= on every app.js change so browsers never mix a new page with old code. -->
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>
