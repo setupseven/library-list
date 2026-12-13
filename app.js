@@ -1,0 +1,385 @@
+'use strict';
+
+// Your deployed Google Apps Script Web App URL (ends in /exec)
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwR4cmTPkfUAj-GqZ_znxNdgxIErGdRx_awkBCxBvRIW4C5CeOlwmyIP6Ph9yUzw3vw/exec';
+
+const STORE = {
+  books: 'dlsl-books-v1',     // last list we saw, for an instant first paint
+  covers: 'dlsl-covers-v1',   // Open Library lookups
+  claims: 'dlsl-my-claims-v1', // claims made from this browser (with release tokens)
+  name: 'dlsl-name-v1',       // pre-fill the name box next time
+};
+const COVER_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // retry "no cover found" after a week
+const RECENT_CLAIM_MS = 5 * 60 * 1000;
+
+let allBooks = [];
+let selectedBook = null;
+let submitting = false;
+let myClaims = loadJson(STORE.claims, []); // [{token, title, author, name, at}]
+let coverCache = loadJson(STORE.covers, {});
+
+const $ = (id) => document.getElementById(id);
+const grid = $('grid');
+const statusMsg = $('statusMsg');
+const summary = $('summary');
+const myClaimsBox = $('myClaims');
+const searchInput = $('searchInput');
+const genreFilter = $('genreFilter');
+const statusFilter = $('statusFilter');
+const claimDialog = $('claimDialog');
+const claimForm = $('claimForm');
+const claimerName = $('claimerName');
+const dialogError = $('dialogError');
+const confirmClaim = $('confirmClaim');
+const cancelClaim = $('cancelClaim');
+
+// ---------- data ----------
+
+async function loadBooks() {
+  if (APPS_SCRIPT_URL.startsWith('PASTE_')) {
+    setStatus('Setup needed: paste the Apps Script /exec URL into APPS_SCRIPT_URL in app.js.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch(APPS_SCRIPT_URL, { cache: 'no-store' });
+    const data = await res.json();
+    if (!data.ok || !Array.isArray(data.books)) throw new Error(data.error || 'Bad response');
+    allBooks = data.books;
+    saveJson(STORE.books, { books: allBooks, at: Date.now() });
+    pruneMyClaims();
+    populateGenres();
+    if (statusMsg.dataset.kind === 'info') setStatus('');
+    render();
+    fetchCovers(allBooks);
+  } catch (err) {
+    console.error(err);
+    setStatus(allBooks.length
+      ? "Couldn't refresh the list, so this may be slightly out of date. Try reloading in a minute."
+      : "Couldn't load the book list. Please reload the page in a minute.", 'error');
+  }
+}
+
+function populateGenres() {
+  const current = genreFilter.value;
+  const genres = [...new Set(allBooks.map(b => b.genre).filter(Boolean))].sort();
+  genreFilter.innerHTML = '<option value="ALL">All Genres</option>' +
+    genres.map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
+  if (genres.includes(current)) genreFilter.value = current;
+}
+
+// ---------- "my claims" (stored only in this browser) ----------
+
+const norm = (s) => String(s || '').trim().toLowerCase();
+
+function myClaimFor(book) {
+  if (book.status !== 'Claimed') return null;
+  return myClaims.find(c => norm(c.title) === norm(book.title)) || null;
+}
+
+/** Forget claims that no longer exist (David reset the book, or removed it from the list). */
+function pruneMyClaims() {
+  const now = Date.now();
+  const before = myClaims.length;
+  myClaims = myClaims.filter(c => {
+    if (now - c.at < RECENT_CLAIM_MS) return true; // a response from before the claim may still be in flight
+    const book = allBooks.find(b => norm(b.title) === norm(c.title));
+    return book && book.status === 'Claimed';
+  });
+  if (myClaims.length !== before) saveJson(STORE.claims, myClaims);
+}
+
+function renderMyClaims() {
+  if (!myClaims.length) { myClaimsBox.hidden = true; return; }
+  myClaimsBox.hidden = false;
+  myClaimsBox.innerHTML = `
+    <strong>Books you've claimed</strong>
+    <ul>${myClaims.map(c => `<li>${escapeHtml(c.title)}${c.author ? ` by ${escapeHtml(c.author)}` : ''}</li>`).join('')}</ul>
+    <small>Remembered on this device only. Changed your mind? Use "Release my claim" on the book.</small>`;
+}
+
+// ---------- rendering ----------
+
+function render() {
+  const q = searchInput.value.trim().toLowerCase();
+  const g = genreFilter.value;
+  const s = statusFilter.value;
+
+  const available = allBooks.filter(b => b.status === 'Available').length;
+  summary.textContent = allBooks.length ? `${available} of ${allBooks.length} books still available` : '';
+  renderMyClaims();
+
+  const filtered = allBooks.filter(b => {
+    if (g !== 'ALL' && b.genre !== g) return false;
+    if (s === 'Mine') { if (!myClaimFor(b)) return false; }
+    else if (s !== 'ALL' && b.status !== s) return false;
+    if (!q) return true;
+    return `${b.title} ${b.author} ${b.series}`.toLowerCase().includes(q);
+  });
+
+  if (!filtered.length) {
+    grid.innerHTML = allBooks.length ? '<p class="empty">No books match your filters.</p>' : '';
+    return;
+  }
+
+  grid.innerHTML = filtered.map(b => {
+    const isAvailable = b.status === 'Available';
+    const mine = myClaimFor(b);
+    let badge, action;
+    if (isAvailable) {
+      badge = '<span class="badge available">Available</span>';
+      action = `<button class="btn-claim" data-row="${b.row}">Claim This Book</button>`;
+    } else if (mine) {
+      badge = '<span class="badge mine">Claimed by you</span>';
+      action = `<button class="btn-release" data-token="${escapeHtml(mine.token)}">Release my claim</button>`;
+    } else {
+      badge = '<span class="badge claimed">Claimed</span>';
+      action = '<button class="btn-disabled" disabled>Already Claimed</button>';
+    }
+    return `
+      <article class="card${isAvailable ? '' : mine ? ' is-mine' : ' is-claimed'}">
+        <div>
+          <div class="cover-wrap" data-cover-row="${b.row}">${coverHtml(b)}</div>
+          <div style="margin-top:0.65rem">
+            <div class="genre">${escapeHtml(b.genre || 'Book')}</div>
+            <h2 class="title">${escapeHtml(b.title)}</h2>
+            <div class="author">${escapeHtml(b.author)}</div>
+            ${b.series ? `<div class="meta">${escapeHtml(b.series)}</div>` : ''}
+            <div class="meta">Format: ${escapeHtml(b.format)}</div>
+            ${b.notes ? `<div class="meta">${escapeHtml(b.notes)}</div>` : ''}
+          </div>
+        </div>
+        <div>
+          <div style="margin-bottom:0.55rem">${badge}</div>
+          ${action}
+        </div>
+      </article>`;
+  }).join('');
+}
+
+function fallbackCoverHtml(b) {
+  return `<div class="fallback-cover">
+    <div class="fc-title">${escapeHtml(b.title)}</div>
+    ${b.author ? `<div class="fc-author">${escapeHtml(b.author)}</div>` : ''}
+  </div>`;
+}
+
+function coverUrl(b) {
+  // An ISBN in Col I pins the exact edition; otherwise use the title search result.
+  if (b.isbn) return `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(b.isbn)}-M.jpg?default=false`;
+  const entry = coverCache[coverKey(b)];
+  return entry && entry.url ? entry.url : null;
+}
+
+function coverHtml(b) {
+  const url = coverUrl(b);
+  return url
+    ? `<img src="${escapeHtml(url)}" alt="Cover of ${escapeHtml(b.title)}" loading="lazy" />`
+    : fallbackCoverHtml(b);
+}
+
+// A cover image that fails to load falls back to the styled text cover.
+// ('error' doesn't bubble, so listen in the capture phase.)
+grid.addEventListener('error', (e) => {
+  if (e.target.tagName !== 'IMG') return;
+  const wrap = e.target.closest('.cover-wrap');
+  const book = wrap && allBooks.find(b => b.row === Number(wrap.dataset.coverRow));
+  if (book) wrap.innerHTML = fallbackCoverHtml(book);
+}, true);
+
+// ---------- covers (Open Library) ----------
+// The Covers API can't look up by title, so search for the book and use the
+// cover id of the best match. Results are cached in localStorage.
+
+function coverKey(b) { return `${b.title}|${b.author}`.toLowerCase(); }
+
+async function searchCover(params) {
+  params.set('limit', '5');
+  params.set('fields', 'cover_i');
+  const res = await fetch('https://openlibrary.org/search.json?' + params);
+  if (!res.ok) throw new Error('Open Library ' + res.status);
+  const data = await res.json();
+  const hit = (data.docs || []).find(d => d.cover_i);
+  return hit ? `https://covers.openlibrary.org/b/id/${hit.cover_i}-M.jpg` : null;
+}
+
+async function lookupCover(b) {
+  const withAuthor = new URLSearchParams({ title: b.title });
+  if (b.author) withAuthor.set('author', b.author);
+  const url = await searchCover(withAuthor);
+  if (url || !b.author) return url;
+  return searchCover(new URLSearchParams({ title: b.title })); // retry without author
+}
+
+async function fetchCovers(books) {
+  const now = Date.now();
+  const seen = new Set();
+  const todo = books.filter(b => {
+    if (b.isbn) return false;
+    const key = coverKey(b);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const entry = coverCache[key];
+    return !entry || (!entry.url && now - entry.t > COVER_MISS_TTL_MS);
+  });
+
+  let next = 0;
+  async function worker() {
+    while (next < todo.length) {
+      const b = todo[next++];
+      try {
+        coverCache[coverKey(b)] = { url: await lookupCover(b), t: Date.now() };
+      } catch {
+        continue; // network hiccup: don't cache, try again next visit
+      }
+      saveJson(STORE.covers, coverCache);
+      const wrap = grid.querySelector(`[data-cover-row="${b.row}"]`);
+      if (wrap) wrap.innerHTML = coverHtml(b);
+    }
+  }
+  await Promise.all([worker(), worker(), worker()]); // be polite: 3 at a time
+}
+
+// ---------- claiming & releasing ----------
+
+async function postJson(body) {
+  try {
+    // text/plain keeps this a "simple" request, so no CORS preflight
+    // (Apps Script can't answer OPTIONS requests).
+    const res = await fetch(APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+    });
+    return await res.json();
+  } catch (err) {
+    console.error(err);
+    return { ok: false, error: 'Network problem. Please check your connection and try again.' };
+  }
+}
+
+grid.addEventListener('click', (e) => {
+  const claimBtn = e.target.closest('.btn-claim');
+  if (claimBtn) return openClaimDialog(Number(claimBtn.dataset.row));
+  const releaseBtn = e.target.closest('.btn-release');
+  if (releaseBtn) return releaseClaim(releaseBtn);
+});
+
+function openClaimDialog(row) {
+  selectedBook = allBooks.find(b => b.row === row);
+  if (!selectedBook) return;
+  $('claimBookLabel').textContent =
+    `"${selectedBook.title}"${selectedBook.author ? ' by ' + selectedBook.author : ''}`;
+  claimerName.value = loadJson(STORE.name, '');
+  dialogError.textContent = '';
+  setSubmitting(false);
+  claimDialog.showModal();
+  claimerName.focus();
+}
+
+cancelClaim.addEventListener('click', () => { if (!submitting) claimDialog.close(); });
+claimDialog.addEventListener('cancel', (e) => { if (submitting) e.preventDefault(); });
+
+claimForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!selectedBook || submitting) return;
+  const name = claimerName.value.trim();
+  if (!name) { dialogError.textContent = 'Please enter your name.'; return; }
+
+  const book = selectedBook;
+  setSubmitting(true);
+  dialogError.textContent = '';
+  const result = await postJson({ action: 'claim', row: book.row, title: book.title, name });
+  setSubmitting(false);
+
+  if (result.ok) {
+    claimDialog.close();
+    saveJson(STORE.name, name);
+    if (result.token) {
+      myClaims.push({ token: result.token, title: book.title, author: book.author, name, at: Date.now() });
+      saveJson(STORE.claims, myClaims);
+    }
+    book.status = 'Claimed';
+    render();
+    setStatus(`Thanks, ${name}! "${book.title}" is now marked as claimed.`, 'success');
+    loadBooks();
+  } else {
+    dialogError.textContent = result.error || 'Something went wrong. Please try again.';
+    if (result.code === 'ALREADY_CLAIMED' || result.code === 'STALE') loadBooks();
+  }
+});
+
+async function releaseClaim(btn) {
+  const claim = myClaims.find(c => c.token === btn.dataset.token);
+  if (!claim) return;
+  if (!confirm(`Release your claim on "${claim.title}"?\n\nIt will show as available for someone else to buy.`)) return;
+
+  btn.disabled = true;
+  btn.textContent = 'Releasing...';
+  const result = await postJson({ action: 'release', token: claim.token });
+
+  if (result.ok || result.code === 'NOT_FOUND') {
+    myClaims = myClaims.filter(c => c.token !== claim.token);
+    saveJson(STORE.claims, myClaims);
+    const book = allBooks.find(b => norm(b.title) === norm(claim.title));
+    if (book && result.ok) book.status = 'Available';
+    render();
+    setStatus(result.ok ? `Released "${claim.title}".` : result.error, result.ok ? 'success' : 'error');
+    loadBooks();
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Release my claim';
+    setStatus(result.error || "Couldn't release the claim. Please try again.", 'error');
+  }
+}
+
+function setSubmitting(on) {
+  submitting = on;
+  confirmClaim.disabled = on;
+  cancelClaim.disabled = on;
+  claimerName.disabled = on;
+  confirmClaim.textContent = on ? 'Claiming...' : 'Confirm Claim';
+}
+
+// ---------- utils ----------
+
+function setStatus(text, kind = 'info') {
+  statusMsg.textContent = text;
+  statusMsg.className = kind;
+  statusMsg.dataset.kind = kind;
+}
+
+function loadJson(key, fallback) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key));
+    return v == null ? fallback : v;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or blocked */ }
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+searchInput.addEventListener('input', render);
+genreFilter.addEventListener('change', render);
+statusFilter.addEventListener('change', render);
+
+// Show the last-seen list instantly (Apps Script can take a couple of seconds), then refresh.
+const saved = loadJson(STORE.books, null);
+if (saved && Array.isArray(saved.books) && saved.books.length) {
+  allBooks = saved.books;
+  populateGenres();
+  render();
+  setStatus('Checking for updates...');
+}
+loadBooks();

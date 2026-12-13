@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!--
+    Security policy: scripts only from this site (app.js), data only from the
+    Apps Script backend and Open Library, images only from Open Library.
+    Blocks injected scripts even if bad text ever got into the sheet.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com https://openlibrary.org; img-src https://covers.openlibrary.org https://archive.org https://*.archive.org; base-uri 'none'; form-action 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <meta name="robots" content="noindex" />
+  <title>David's Library Shopping List</title>
+  <style>
+    :root {
+      --bg: #f6f4ef;
+      --surface: #ffffff;
+      --ink: #1c1b18;
+      --muted: #66625a;
+      --accent: #2c4c3b;
+      --accent-soft: #e1efe6;
+      --accent-ink: #ffffff;
+      --claimed-bg: #efe9dc;
+      --claimed-ink: #6e5c3b;
+      --mine-bg: #e6eef8;
+      --mine-ink: #24476b;
+      --border: #e3dfd5;
+      --error: #9b2c2c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.45;
+    }
+    header, main { max-width: 1120px; margin: 0 auto; padding-left: 1.25rem; padding-right: 1.25rem; }
+    header { padding-top: 2.25rem; padding-bottom: 1rem; }
+    main { padding-top: 0.75rem; padding-bottom: 3.5rem; }
+    h1 { margin: 0 0 0.35rem; font-size: 1.9rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); margin: 0 0 0.5rem; max-width: 68ch; }
+    .summary { font-weight: 600; color: var(--accent); margin: 0 0 1.25rem; min-height: 1.45em; }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+    input, select {
+      padding: 0.6rem 0.85rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-size: 0.95rem;
+    }
+    input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .controls input { flex: 1 1 240px; min-width: 200px; }
+
+    .my-claims {
+      background: var(--mine-bg);
+      color: var(--mine-ink);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+      margin-bottom: 1rem;
+      font-size: 0.92rem;
+    }
+    .my-claims strong { display: block; margin-bottom: 0.25rem; }
+    .my-claims ul { margin: 0.25rem 0 0.35rem; padding-left: 1.2rem; }
+    .my-claims small { opacity: 0.8; }
+
+    #statusMsg { margin-bottom: 1rem; color: var(--muted); min-height: 1.45em; }
+    #statusMsg.error { color: var(--error); }
+    #statusMsg.success { color: var(--accent); font-weight: 600; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1.1rem; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 0.95rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .card.is-claimed { opacity: 0.72; }
+    .card.is-mine { border-color: #b9cde4; }
+    .cover-wrap {
+      height: 210px;
+      background: #ece7dc;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .cover-wrap img { max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 4px; }
+    .fallback-cover {
+      width: 130px;
+      height: 190px;
+      padding: 0.75rem 0.6rem;
+      border-radius: 3px 6px 6px 3px;
+      background: linear-gradient(90deg, rgba(0,0,0,.18) 0 6px, transparent 6px), var(--accent);
+      color: #f3efe4;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 0.5rem;
+      text-align: center;
+      font-family: Georgia, "Times New Roman", serif;
+      box-shadow: 0 2px 6px rgba(0,0,0,.18);
+      overflow: hidden;
+    }
+    .fallback-cover .fc-title { font-weight: 700; font-size: 0.92rem; line-height: 1.2; }
+    .fallback-cover .fc-author { font-size: 0.75rem; opacity: 0.85; }
+    .genre { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+    .title { margin: 0.15rem 0; font-size: 1.05rem; font-weight: 700; }
+    .author { color: var(--muted); font-size: 0.9rem; }
+    .meta { font-size: 0.82rem; color: var(--muted); margin-top: 0.35rem; }
+    .badge { display: inline-block; font-size: 0.78rem; font-weight: 600; padding: 0.25rem 0.55rem; border-radius: 999px; }
+    .badge.available { background: var(--accent-soft); color: var(--accent); }
+    .badge.claimed { background: var(--claimed-bg); color: var(--claimed-ink); }
+    .badge.mine { background: var(--mine-bg); color: var(--mine-ink); }
+
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 8px;
+      padding: 0.6rem 0.85rem;
+      font: inherit;
+      font-weight: 600;
+      font-size: 0.9rem;
+    }
+    button:disabled { cursor: not-allowed; opacity: 0.7; }
+    .btn-claim { width: 100%; background: var(--accent); color: var(--accent-ink); }
+    .btn-claim:hover:not(:disabled) { opacity: 0.92; }
+    .btn-disabled { width: 100%; background: #e6e3dc; color: var(--muted); }
+    .btn-secondary { background: #ece9e2; color: var(--ink); }
+    .btn-release { width: 100%; background: var(--mine-bg); color: var(--mine-ink); }
+    .empty { color: var(--muted); grid-column: 1 / -1; text-align: center; padding: 2rem 0; }
+
+    dialog {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.35rem;
+      max-width: 400px;
+      width: calc(100% - 2rem);
+      background: var(--surface);
+      color: var(--ink);
+    }
+    dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
+    dialog h3 { margin-top: 0; }
+    dialog input { width: 100%; }
+    .dialog-label { color: var(--muted); margin-top: 0; }
+    .dialog-hint { color: var(--muted); font-size: 0.82rem; margin: 0.5rem 0 0; }
+    .dialog-error { color: var(--error); font-size: 0.88rem; margin: 0.6rem 0 0; min-height: 1.2em; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+    .modal-actions .btn-claim { width: auto; }
+    label { display: block; font-size: 0.9rem; margin-bottom: 0.35rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>David's Library Shopping List</h1>
+    <p class="subtitle">
+      Hardcover preferred (softcover if unavailable). Claim a book with your name so nobody buys a duplicate.
+      Names are only visible to David.
+    </p>
+    <p class="summary" id="summary"></p>
+    <div class="controls">
+      <input id="searchInput" type="search" placeholder="Search title, author, or series..." aria-label="Search" />
+      <select id="genreFilter" aria-label="Genre"><option value="ALL">All Genres</option></select>
+      <select id="statusFilter" aria-label="Availability">
+        <option value="ALL">All Books</option>
+        <option value="Available">Available Only</option>
+        <option value="Claimed">Claimed</option>
+        <option value="Mine">Claimed by Me</option>
+      </select>
+    </div>
+  </header>
+
+  <main>
+    <section id="myClaims" class="my-claims" hidden></section>
+    <div id="statusMsg" role="status" data-kind="info">Loading books...</div>
+    <div id="grid" class="grid"></div>
+  </main>
+
+  <dialog id="claimDialog">
+    <form id="claimForm">
+      <h3>Claim Book</h3>
+      <p id="claimBookLabel" class="dialog-label"></p>
+      <label for="claimerName">Your Name</label>
+      <input id="claimerName" type="text" required maxlength="80" autocomplete="name" placeholder="e.g., Alex" />
+      <p class="dialog-hint">Only David sees your name. You can release the claim later from this device.</p>
+      <p class="dialog-error" id="dialogError" role="alert"></p>
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" id="cancelClaim">Cancel</button>
+        <button type="submit" class="btn-claim" id="confirmClaim">Confirm Claim</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

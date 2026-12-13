@@ -1,0 +1,5 @@
+# Only the public website goes to GitHub. The backend (apps-script/) and notes stay local.
+*
+!.gitignore
+!index.html
+!app.js
