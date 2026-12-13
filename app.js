@@ -8,6 +8,7 @@ const STORE = {
   covers: 'dlsl-covers-v1',   // Open Library lookups
   claims: 'dlsl-my-claims-v1', // claims made from this browser (with release tokens)
   name: 'dlsl-name-v1',       // pre-fill the name box next time
+  groupBy: 'dlsl-group-by-v1', // visitor's grouping choice
 };
 const COVER_MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // retry "no cover found" after a week
 const RECENT_CLAIM_MS = 5 * 60 * 1000;
@@ -26,6 +27,7 @@ const myClaimsBox = $('myClaims');
 const searchInput = $('searchInput');
 const genreFilter = $('genreFilter');
 const statusFilter = $('statusFilter');
+const groupBy = $('groupBy');
 const claimDialog = $('claimDialog');
 const claimForm = $('claimForm');
 const claimerName = $('claimerName');
@@ -118,37 +120,63 @@ function render() {
     return `${b.title} ${b.author} ${b.series}`.toLowerCase().includes(q);
   };
 
-  // Series are decided from the whole list, so a group keeps its heading even
+  // Groups are decided from the whole list, so a group keeps its heading even
   // when a filter hides some of its books.
-  const groups = buildSeriesGroups(allBooks);
-  const grouped = new Set(groups.flatMap(gr => gr.books));
+  const mode = groupBy.value;
+  const seriesGroups = mode === 'none' ? [] : buildSeriesGroups(allBooks);
+  const inSeries = new Set(seriesGroups.flatMap(gr => gr.books));
+  const authorGroups = mode === 'series-author'
+    ? buildAuthorGroups(allBooks.filter(b => !inSeries.has(b)))
+    : [];
+  const grouped = new Set([...inSeries, ...authorGroups.flatMap(gr => gr.books)]);
 
-  const groupHtml = groups.map(gr => {
-    const shown = gr.books.filter(matches);
-    if (!shown.length) return '';
-    const avail = gr.books.filter(b => b.status === 'Available').length;
-    return `
-      <section class="series-group">
-        <div class="series-head">
-          <h3>${escapeHtml(gr.label)}</h3>
-          <span>${gr.books.length} books · ${avail} available</span>
-        </div>
-        <div class="grid">${shown.map(cardHtml).join('')}</div>
-      </section>`;
-  }).join('');
-
+  const seriesHtml = seriesGroups.map(gr => groupBlockHtml(gr, matches, 'Series', '')).join('');
+  const authorHtml = authorGroups.map(gr => groupBlockHtml(gr, matches, 'Author', ' author-group')).join('');
   const singles = allBooks.filter(b => !grouped.has(b) && matches(b));
 
-  if (!groupHtml && !singles.length) {
+  if (!seriesHtml && !authorHtml && !singles.length) {
     grid.innerHTML = allBooks.length ? '<p class="empty">No books match your filters.</p>' : '';
     return;
   }
 
+  const anyGroups = seriesHtml || authorHtml;
   grid.innerHTML =
-    (groupHtml ? `<h2 class="section-title">Series</h2>${groupHtml}` : '') +
+    (seriesHtml ? `<h2 class="section-title">Series</h2>${seriesHtml}` : '') +
+    (authorHtml ? `<h2 class="section-title">By Author</h2>${authorHtml}` : '') +
     (singles.length
-      ? `${groupHtml ? '<h2 class="section-title">More Books</h2>' : ''}<div class="grid">${singles.map(cardHtml).join('')}</div>`
+      ? `${anyGroups ? '<h2 class="section-title">More Books</h2>' : ''}<div class="grid">${singles.map(cardHtml).join('')}</div>`
       : '');
+}
+
+function groupBlockHtml(gr, matches, kind, extraClass) {
+  const shown = gr.books.filter(matches);
+  if (!shown.length) return '';
+  const avail = gr.books.filter(b => b.status === 'Available').length;
+  return `
+    <section class="series-group${extraClass}">
+      <div class="series-head">
+        <h3>${escapeHtml(gr.label)}</h3>
+        <span>${kind} · ${gr.books.length} books · ${avail} available</span>
+      </div>
+      <div class="grid">${shown.map(cardHtml).join('')}</div>
+    </section>`;
+}
+
+// ---------- author grouping ----------
+// For books not already in a series group: authors with 2+ such books get a group.
+
+function buildAuthorGroups(books) {
+  const map = new Map();
+  for (const b of books) {
+    const author = String(b.author || '').trim();
+    if (!author) continue;
+    const key = author.toLowerCase().replace(/\s+/g, ' ');
+    if (!map.has(key)) map.set(key, { label: author, books: [] });
+    map.get(key).books.push(b);
+  }
+  return [...map.values()]
+    .filter(gr => gr.books.length >= 2)
+    .sort((x, y) => y.books.length - x.books.length || x.label.localeCompare(y.label));
 }
 
 // ---------- series grouping ----------
@@ -454,6 +482,9 @@ function escapeHtml(str) {
 searchInput.addEventListener('input', render);
 genreFilter.addEventListener('change', render);
 statusFilter.addEventListener('change', render);
+groupBy.value = loadJson(STORE.groupBy, 'series-author');
+if (!groupBy.value) groupBy.value = 'series-author';
+groupBy.addEventListener('change', () => { saveJson(STORE.groupBy, groupBy.value); render(); });
 
 // Show the last-seen list instantly (Apps Script can take a couple of seconds), then refresh.
 const saved = loadJson(STORE.books, null);
