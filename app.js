@@ -5,7 +5,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwR4cmTPkfUAj-G
 
 const STORE = {
   books: 'dlsl-books-v1',     // last list we saw, for an instant first paint
-  covers: 'dlsl-covers-v1',   // Open Library lookups
+  covers: 'dlsl-covers-v2',   // cover lookups (v2: English-edition aware; drops old v1 picks)
   claims: 'dlsl-my-claims-v1', // claims made from this browser (with release tokens)
   name: 'dlsl-name-v1',       // pre-fill the name box next time
   groupBy: 'dlsl-group-by-v1', // visitor's grouping choice
@@ -299,22 +299,65 @@ grid.addEventListener('error', (e) => {
 
 function coverKey(b) { return `${b.title}|${b.author}`.toLowerCase(); }
 
-async function searchCover(params) {
-  params.set('limit', '5');
-  params.set('fields', 'cover_i');
-  const res = await fetch('https://openlibrary.org/search.json?' + params);
-  if (!res.ok) throw new Error('Open Library ' + res.status);
-  const data = await res.json();
-  const hit = (data.docs || []).find(d => d.cover_i);
-  return hit ? `https://covers.openlibrary.org/b/id/${hit.cover_i}-M.jpg` : null;
+// Cover choice, in order:
+//   1. the book's default Open Library cover, if that edition is in English
+//      (the default is usually the most widely used cover)
+//   2. otherwise the best-matching English edition's cover (then any English edition)
+//   3. otherwise the styled text cover; misses are retried weekly as Open Library grows
+// An ISBN in Col I skips all of this (see coverUrl).
+
+async function getJson(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return res.json();
+}
+
+const olCover = (id) => `https://covers.openlibrary.org/b/id/${id}-M.jpg`;
+const quoted = (s) => String(s).replace(/["\\]/g, ' ').trim();
+const firstAuthor = (a) => String(a || '').split(/\s*(?:&|,|\band\b)\s*/)[0].trim();
+
+async function isEnglishEdition(editionKey) {
+  if (!editionKey) return true; // unknown: trust the default
+  const ed = await getJson(`https://openlibrary.org/books/${editionKey}.json`);
+  const langs = (ed.languages || []).map(l => l.key);
+  return !langs.length || langs.includes('/languages/eng');
+}
+
+async function openLibraryCover(b) {
+  const author = firstAuthor(b.author);
+  const queries = author
+    ? [`title:"${quoted(b.title)}" author:"${quoted(author)}"`, `title:"${quoted(b.title)}"`]
+    : [`title:"${quoted(b.title)}"`];
+  for (const q of queries) {
+    const params = new URLSearchParams({
+      q, lang: 'en', limit: '3',
+      fields: 'key,cover_i,cover_edition_key,editions,editions.cover_i,editions.language',
+    });
+    const data = await getJson('https://openlibrary.org/search.json?' + params);
+    for (const doc of data.docs || []) {
+      if (doc.cover_i && await isEnglishEdition(doc.cover_edition_key)) return olCover(doc.cover_i);
+      const eng = ((doc.editions && doc.editions.docs) || [])
+        .find(e => e.cover_i && (e.language || []).includes('eng'));
+      if (eng) return olCover(eng.cover_i);
+      if (doc.key && doc.cover_i) { // default cover is foreign: look through all editions
+        const fromEditions = await englishEditionCover(doc.key);
+        if (fromEditions) return fromEditions;
+      }
+    }
+  }
+  return null;
+}
+
+async function englishEditionCover(workKey) {
+  const data = await getJson(`https://openlibrary.org${workKey}/editions.json?limit=100`);
+  const eng = (data.entries || []).find(e =>
+    (e.covers || []).some(c => c > 0) &&
+    (e.languages || []).some(l => l.key === '/languages/eng'));
+  return eng ? olCover(eng.covers.find(c => c > 0)) : null;
 }
 
 async function lookupCover(b) {
-  const withAuthor = new URLSearchParams({ title: b.title });
-  if (b.author) withAuthor.set('author', b.author);
-  const url = await searchCover(withAuthor);
-  if (url || !b.author) return url;
-  return searchCover(new URLSearchParams({ title: b.title })); // retry without author
+  return openLibraryCover(b);
 }
 
 async function fetchCovers(books) {
