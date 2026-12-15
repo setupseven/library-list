@@ -160,11 +160,26 @@ function groupBlockHtml(gr, matches, kind, extraClass) {
         <h3>${escapeHtml(gr.label)}</h3>
         <span>${kind} · ${gr.books.length} books · ${avail} available</span>
       </div>
+      ${kind === 'Series' ? progressHtml(gr.books.length - avail, gr.books.length) : ''}
       ${kind === 'Series' && gr.books.some(b => b.isbn)
         ? '<p class="match-note">📚 Matching set: the preferred edition (ISBN) is listed on each book so the covers match on the shelf.</p>'
         : ''}
       <div class="grid">${shown.map(cardHtml).join('')}</div>
     </section>`;
+}
+
+/** "3 of 7 claimed" bar for a series; celebrates when the whole set is covered. */
+function progressHtml(claimed, total) {
+  const pct = Math.round((claimed / total) * 100);
+  const text = claimed === total ? `🎉 Complete set claimed (${total} of ${total})`
+    : claimed === 0 ? `0 of ${total} claimed. Be the first!`
+    : `${claimed} of ${total} claimed`;
+  return `
+      <div class="series-progress${claimed === total ? ' done' : ''}">
+        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${claimed}"
+             aria-label="${claimed} of ${total} claimed"><div style="width:${pct}%"></div></div>
+        <span>${text}</span>
+      </div>`;
 }
 
 // ---------- author grouping ----------

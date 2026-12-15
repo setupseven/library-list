@@ -184,6 +184,10 @@
     .series-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.75rem; margin: 0 0.15rem 0.75rem; }
     .series-head h3 { margin: 0; font-size: 1.15rem; }
     .series-head span { color: var(--muted); font-size: 0.85rem; }
+    .series-progress { display: flex; align-items: center; gap: 0.6rem; margin: -0.35rem 0.15rem 0.75rem; font-size: 0.82rem; color: var(--muted); }
+    .series-progress .bar { flex: 0 1 220px; height: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 99px; overflow: hidden; }
+    .series-progress .bar > div { height: 100%; background: var(--accent); border-radius: 99px; }
+    .series-progress.done span { color: var(--accent); font-weight: 600; }
     .series-group.author-group { background: #f0ede6; border-style: dashed; }
   </style>
 </head>
@@ -239,6 +243,6 @@
   </dialog>
 
   <!-- Bump ?v= on every app.js change so browsers never mix a new page with old code. -->
-  <script src="app.js?v=10"></script>
+  <script src="app.js?v=11"></script>
 </body>
 </html>
