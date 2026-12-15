@@ -161,7 +161,7 @@ function groupBlockHtml(gr, matches, kind, extraClass) {
         <span>${kind} · ${gr.books.length} books · ${avail} available</span>
       </div>
       ${kind === 'Series' && gr.books.some(b => b.isbn)
-        ? '<p class="match-note">📚 Matching set: please buy the exact edition shown on each book (same ISBN) so the covers match on the shelf.</p>'
+        ? '<p class="match-note">📚 Matching set: the preferred edition (ISBN) is listed on each book so the covers match on the shelf.</p>'
         : ''}
       <div class="grid">${shown.map(cardHtml).join('')}</div>
     </section>`;
@@ -260,7 +260,7 @@ function cardHtml(b) {
             <div class="author">${escapeHtml(b.author)}</div>
             ${b.series ? `<div class="meta">${escapeHtml(b.series)}</div>` : ''}
             ${b.isbn
-              ? `<div class="edition">Buy this edition: ${b.edition ? escapeHtml(b.edition) + ' · ' : ''}ISBN ${escapeHtml(b.isbn)}</div>`
+              ? `<div class="edition">Preference: ${b.edition ? escapeHtml(b.edition) + ' · ' : ''}ISBN ${escapeHtml(b.isbn)}</div>`
               : `<div class="meta">Format: ${escapeHtml(b.format)}</div>`}
             ${b.notes ? `<div class="meta">${escapeHtml(b.notes)}</div>` : ''}
           </div>
