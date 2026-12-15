@@ -148,17 +148,21 @@ function render() {
     (singles.length
       ? `${anyGroups ? '<h2 class="section-title">More Books</h2>' : ''}<div class="grid">${singles.map(cardHtml).join('')}</div>`
       : '');
+  jumpToHash();
 }
 
 function groupBlockHtml(gr, matches, kind, extraClass) {
   const shown = gr.books.filter(matches);
   if (!shown.length) return '';
   const avail = gr.books.filter(b => b.status === 'Available').length;
+  const slug = groupSlug(gr.label);
   return `
-    <section class="series-group${extraClass}">
+    <section class="series-group${extraClass}" id="${slug}">
       <div class="series-head">
         <h3>${escapeHtml(gr.label)}</h3>
         <span>${kind} · ${gr.books.length} books · ${avail} available</span>
+        <button type="button" class="btn-share" data-slug="${slug}" data-label="${escapeHtml(gr.label)}"
+                title="Copy a link straight to this ${kind.toLowerCase()}">🔗 Share</button>
       </div>
       ${kind === 'Series' ? progressHtml(gr.books.length - avail, gr.books.length) : ''}
       ${kind === 'Series' && gr.books.some(b => b.isbn)
@@ -166,6 +170,54 @@ function groupBlockHtml(gr, matches, kind, extraClass) {
         : ''}
       <div class="grid">${shown.map(cardHtml).join('')}</div>
     </section>`;
+}
+
+// ---------- share links (…/library-list/#sun-eater) ----------
+
+/** "The Sun Eater" -> "sun-eater"; used as the group's id and its link. */
+function groupSlug(label) {
+  return String(label).toLowerCase().replace(/^the\s+/, '').replace(/['’]/g, '').replace(/&/g, ' and ')
+    .trim().replace(SERIES_SUFFIX, '') // "Arkship Trilogy" -> "arkship"
+    .replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'group';
+}
+
+let pendingHash = decodeURIComponent(location.hash.slice(1)); // jump target once the list has loaded
+
+/** Scroll to the linked group and flash it. Returns false if it isn't on the page yet. */
+function jumpToHash() {
+  if (!pendingHash) return true;
+  const el = document.getElementById(pendingHash);
+  if (!el) return false;
+  pendingHash = '';
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.classList.remove('flash');
+  void el.offsetWidth; // restart the animation
+  el.classList.add('flash');
+  return true;
+}
+
+window.addEventListener('hashchange', () => {
+  pendingHash = decodeURIComponent(location.hash.slice(1));
+  jumpToHash();
+});
+
+async function shareGroup(btn) {
+  const url = location.origin + location.pathname + '#' + btn.dataset.slug;
+  const title = `${btn.dataset.label} on David's Library Shopping List`;
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { // phones: native share sheet
+      await navigator.share({ title, url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    btn.textContent = '✓ Link copied';
+  } catch (err) {
+    if (err && err.name === 'AbortError') return; // closed the share sheet
+    window.prompt('Copy this link:', url);
+    return;
+  }
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.textContent = '🔗 Share'; }, 2000);
 }
 
 /** "3 of 7 claimed" bar for a series; celebrates when the whole set is covered. */
@@ -489,6 +541,8 @@ grid.addEventListener('click', (e) => {
   if (claimBtn) return openClaimDialog(Number(claimBtn.dataset.row));
   const releaseBtn = e.target.closest('.btn-release');
   if (releaseBtn) return releaseClaim(releaseBtn);
+  const shareBtn = e.target.closest('.btn-share');
+  if (shareBtn) return shareGroup(shareBtn);
 });
 
 function openClaimDialog(row) {

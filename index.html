@@ -188,6 +188,11 @@
     .series-progress .bar { flex: 0 1 220px; height: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 99px; overflow: hidden; }
     .series-progress .bar > div { height: 100%; background: var(--accent); border-radius: 99px; }
     .series-progress.done span { color: var(--accent); font-weight: 600; }
+    .series-head .btn-share { margin-left: auto; padding: 0.3rem 0.7rem; font-size: 0.8rem; background: var(--surface); color: var(--accent); border: 1px solid var(--border); border-radius: 99px; }
+    .series-head .btn-share:hover { border-color: var(--accent); }
+    .series-group { scroll-margin-top: 1rem; }
+    .series-group.flash { animation: flash 2.2s ease-out; }
+    @keyframes flash { 0%, 30% { box-shadow: 0 0 0 4px var(--accent); } 100% { box-shadow: 0 0 0 4px transparent; } }
     .series-group.author-group { background: #f0ede6; border-style: dashed; }
   </style>
 </head>
@@ -243,6 +248,6 @@
   </dialog>
 
   <!-- Bump ?v= on every app.js change so browsers never mix a new page with old code. -->
-  <script src="app.js?v=11"></script>
+  <script src="app.js?v=12"></script>
 </body>
 </html>
