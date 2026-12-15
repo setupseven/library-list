@@ -94,6 +94,11 @@
       overflow: hidden;
     }
     .cover-wrap img { max-height: 100%; max-width: 100%; object-fit: contain; border-radius: 4px; }
+    .cover-link { display: block; text-decoration: none; color: inherit; border-radius: 8px; }
+    .cover-link .cover-wrap { transition: box-shadow 0.15s; }
+    .cover-link:hover .cover-wrap, .cover-link:focus-visible .cover-wrap { box-shadow: 0 0 0 3px var(--border); }
+    .cover-hint { display: block; text-align: center; font-size: 0.72rem; color: var(--muted); margin-top: 0.3rem; }
+    .cover-link:hover .cover-hint { text-decoration: underline; }
     .fallback-cover {
       width: 130px;
       height: 190px;
@@ -232,6 +237,6 @@
   </dialog>
 
   <!-- Bump ?v= on every app.js change so browsers never mix a new page with old code. -->
-  <script src="app.js?v=6"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

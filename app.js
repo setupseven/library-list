@@ -5,7 +5,7 @@ const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbwR4cmTPkfUAj-G
 
 const STORE = {
   books: 'dlsl-books-v1',     // last list we saw, for an instant first paint
-  covers: 'dlsl-covers-v2',   // cover lookups (v2: English-edition aware; drops old v1 picks)
+  covers: 'dlsl-covers-v3',   // cover lookups (v3: author must match; drops older picks)
   claims: 'dlsl-my-claims-v1', // claims made from this browser (with release tokens)
   name: 'dlsl-name-v1',       // pre-fill the name box next time
   groupBy: 'dlsl-group-by-v1', // visitor's grouping choice
@@ -246,7 +246,11 @@ function cardHtml(b) {
     return `
       <article class="card${isAvailable ? '' : mine ? ' is-mine' : ' is-claimed'}">
         <div>
-          <div class="cover-wrap" data-cover-row="${b.row}">${coverHtml(b)}</div>
+          <a class="cover-link" href="${escapeHtml(amazonUrl(b))}" target="_blank" rel="noopener noreferrer"
+             title="Find &quot;${escapeHtml(b.title)}&quot; on Amazon">
+            <div class="cover-wrap" data-cover-row="${b.row}">${coverHtml(b)}</div>
+            <span class="cover-hint">View on Amazon ↗</span>
+          </a>
           <div style="margin-top:0.65rem">
             <div class="genre">${escapeHtml(b.genre || 'Book')}</div>
             <h2 class="title">${escapeHtml(b.title)}</h2>
@@ -261,6 +265,12 @@ function cardHtml(b) {
           ${action}
         </div>
       </article>`;
+}
+
+/** Amazon book search: the ISBN if there is one, otherwise title + first author. */
+function amazonUrl(b) {
+  const k = b.isbn || [b.title, firstAuthor(b.author)].filter(Boolean).join(' ');
+  return 'https://www.amazon.com/s?' + new URLSearchParams({ k, i: 'stripbooks' });
 }
 
 function fallbackCoverHtml(b) {
@@ -323,18 +333,39 @@ async function isEnglishEdition(editionKey) {
   return !langs.length || langs.includes('/languages/eng');
 }
 
+// Last name of the first author ("Neal Asher" -> "asher"), for matching
+// Open Library's spellings like "Neal L. Asher".
+const surname = (a) => (firstAuthor(a).split(/\s+/).pop() || '').replace(/[^\p{L}'-]/gu, '').toLowerCase();
+
+// Comparable title: lowercase, "&" = "and", no punctuation or leading "The".
+const titleKey = (t) => String(t || '').toLowerCase().replace(/&/g, ' and ')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/^the /, '');
+
 async function openLibraryCover(b) {
   const author = firstAuthor(b.author);
+  const last = surname(b.author);
+  const title = `title:"${quoted(b.title)}"`;
   const queries = author
-    ? [`title:"${quoted(b.title)}" author:"${quoted(author)}"`, `title:"${quoted(b.title)}"`]
-    : [`title:"${quoted(b.title)}"`];
+    ? [`${title} author:"${quoted(author)}"`, `${title} author:"${quoted(last)}"`, title]
+    : [title];
   for (const q of queries) {
     const params = new URLSearchParams({
-      q, lang: 'en', limit: '3',
-      fields: 'key,cover_i,cover_edition_key,editions,editions.cover_i,editions.language',
+      q, lang: 'en', limit: '5',
+      fields: 'key,title,author_name,author_alternative_name,cover_i,cover_edition_key,editions,editions.cover_i,editions.language',
     });
     const data = await getJson('https://openlibrary.org/search.json?' + params);
-    for (const doc of data.docs || []) {
+    // Never take a different book: one title must start with the other (OL may have
+    // "Exodus" for "Exodus: The Archimedes Engine", but never "The Good Soldier" for
+    // "The Soldier", nor a box set), and the author must match (any spelling OL knows).
+    const want = titleKey(b.title);
+    const docs = (data.docs || []).filter(doc => {
+      const got = titleKey(doc.title);
+      return got && (got.startsWith(want) || want.startsWith(got));
+    }).filter(doc =>
+
+      (!last || [...(doc.author_name || []), ...(doc.author_alternative_name || [])]
+        .some(n => n.toLowerCase().includes(last))));
+    for (const doc of docs) {
       if (doc.cover_i && await isEnglishEdition(doc.cover_edition_key)) return olCover(doc.cover_i);
       const eng = ((doc.editions && doc.editions.docs) || [])
         .find(e => e.cover_i && (e.language || []).includes('eng'));
