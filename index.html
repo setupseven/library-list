@@ -8,7 +8,7 @@
     Apps Script backend and Open Library, images only from Open Library.
     Blocks injected scripts even if bad text ever got into the sheet.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com https://openlibrary.org; img-src https://covers.openlibrary.org https://archive.org https://*.archive.org; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src https://script.google.com https://script.googleusercontent.com https://openlibrary.org; img-src https://covers.openlibrary.org https://archive.org https://*.archive.org https://images-na.ssl-images-amazon.com https://m.media-amazon.com; base-uri 'none'; form-action 'none'" />
   <meta name="referrer" content="no-referrer" />
   <meta name="robots" content="noindex" />
   <title>David's Library Shopping List</title>
@@ -239,6 +239,6 @@
   </dialog>
 
   <!-- Bump ?v= on every app.js change so browsers never mix a new page with old code. -->
-  <script src="app.js?v=8"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>

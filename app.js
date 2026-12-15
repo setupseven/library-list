@@ -285,27 +285,53 @@ function fallbackCoverHtml(b) {
   </div>`;
 }
 
-function coverUrl(b) {
-  // An ISBN in Col I pins the exact edition; otherwise use the title search result.
-  if (b.isbn) return `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(b.isbn)}-M.jpg?default=false`;
+/** ISBN-13 (978…) -> ISBN-10, which Amazon's image server is keyed on. */
+function isbn10(isbn) {
+  if (!/^978\d{10}$/.test(isbn)) return isbn.length === 10 ? isbn : null;
+  const core = isbn.slice(3, 12);
+  let s = 0;
+  for (let i = 0; i < 9; i++) s += (10 - i) * Number(core[i]);
+  const c = (11 - (s % 11)) % 11;
+  return core + (c === 10 ? 'X' : String(c));
+}
+
+/** Cover URLs to try in order: exact edition (Amazon, then Open Library) for a pinned ISBN, else the search result. */
+function coverUrls(b) {
+  if (b.isbn) {
+    const ten = isbn10(b.isbn);
+    return [
+      ten && `https://images-na.ssl-images-amazon.com/images/P/${ten}.01.L.jpg`,
+      `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(b.isbn)}-M.jpg?default=false`,
+    ].filter(Boolean);
+  }
   const entry = coverCache[coverKey(b)];
-  return entry && entry.url ? entry.url : null;
+  return entry && entry.url ? [entry.url] : [];
 }
 
 function coverHtml(b) {
-  const url = coverUrl(b);
-  return url
-    ? `<img src="${escapeHtml(url)}" alt="Cover of ${escapeHtml(b.title)}" loading="lazy" />`
+  const [first, ...rest] = coverUrls(b);
+  return first
+    ? `<img src="${escapeHtml(first)}" data-next="${escapeHtml(rest.join(' '))}" alt="Cover of ${escapeHtml(b.title)}" loading="lazy" />`
     : fallbackCoverHtml(b);
 }
 
-// A cover image that fails to load falls back to the styled text cover.
-// ('error' doesn't bubble, so listen in the capture phase.)
-grid.addEventListener('error', (e) => {
-  if (e.target.tagName !== 'IMG') return;
-  const wrap = e.target.closest('.cover-wrap');
+// A cover that fails to load moves on to the next source, then to the styled text cover.
+// Amazon answers a missing cover with a 1x1 image instead of an error, so treat tiny images as missing.
+// ('load'/'error' don't bubble, so listen in the capture phase.)
+function nextCover(img) {
+  const rest = (img.dataset.next || '').split(' ').filter(Boolean);
+  if (rest.length) {
+    img.dataset.next = rest.slice(1).join(' ');
+    img.src = rest[0];
+    return;
+  }
+  const wrap = img.closest('.cover-wrap');
   const book = wrap && allBooks.find(b => b.row === Number(wrap.dataset.coverRow));
   if (book) wrap.innerHTML = fallbackCoverHtml(book);
+}
+grid.addEventListener('error', (e) => { if (e.target.tagName === 'IMG') nextCover(e.target); }, true);
+grid.addEventListener('load', (e) => {
+  if (e.target.tagName === 'IMG' && e.target.naturalWidth < 10) nextCover(e.target);
 }, true);
 
 // ---------- covers (Open Library) ----------
